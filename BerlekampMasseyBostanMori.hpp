@@ -121,8 +121,6 @@ public:
       sub3->init();
     } else {
       q=berlekamp_massey(a);
-      while (!q.empty() && q.back()==0) q.pop_back();
-      assert(!q.empty());
       p=convolve(a,q);
       p.resize(q.size()-1,0);
       while (!p.empty() && p.back()==0) p.pop_back();
