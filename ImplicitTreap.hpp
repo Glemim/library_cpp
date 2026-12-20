@@ -19,6 +19,7 @@ private:
   struct Node {
     int cnt=1;
     const unsigned int priority;
+    Node *p=nullptr;
     Node *l=nullptr;
     Node *r=nullptr;
     S val;
@@ -34,19 +35,21 @@ private:
       delete r;
     }
   };
-  using Treap=Node *;
-  Treap root=nullptr;
-  int get_cnt(Treap t) noexcept {
+public:
+  using NP=Node *;
+private:
+  NP root=nullptr;
+  int get_cnt(NP t) noexcept {
     return t ? t->cnt : 0;
   }
-  S get_acc(Treap t) {
+  S get_acc(NP t) {
     if constexpr (USE_ACCREV) return t ? t->rev ? t->accrev : t->acc : e();
     return t ? t->acc : e();
   }
-  S get_accrev(Treap t) requires (USE_ACCREV) {
+  S get_accrev(NP t) requires (USE_ACCREV) {
     return t ? t->rev ? t->acc : t->accrev : e();
   }
-  Treap update(Treap t) {
+  NP update(NP t) {
     if (!t) return nullptr;
     t->cnt=get_cnt(t->l)+get_cnt(t->r)+1;
     if constexpr (MONOID) {
@@ -55,7 +58,7 @@ private:
     }
     return t;
   }
-  void propagate(Treap t) {
+  void propagate(NP t) {
     if (!t) return;
     if (t->rev) {
       t->rev=false;
@@ -65,7 +68,7 @@ private:
       if (t->r) t->r->rev^=1;
     }
     if constexpr (LAZY) {
-      for (Treap s : {t->l, t->r}) if (s) {
+      for (NP s : {t->l, t->r}) if (s) {
         s->lazy=composition(t->lazy,s->lazy);
         s->acc=mapping(t->lazy,s->acc);
         if constexpr (USE_ACCREV) s->accrev=mapping(t->lazy,s->accrev);
@@ -75,44 +78,50 @@ private:
     }
     update(t);
   }
-  Treap merge(Treap l, Treap r) {
+  NP merge(NP l, NP r) {
     if (!r) return l;
     if (!l) return r;
     propagate(l);
     propagate(r);
     if (r->priority < l->priority) {
       l->r=merge(l->r,r);
+      l->r->p=l;
       return update(l);
     } else {
       r->l=merge(l,r->l);
+      r->l->p=r;
       return update(r);
     }
   }
-  Treap merge(Treap l, Treap m, Treap r) {
+  NP merge(NP l, NP m, NP r) {
     return merge(merge(l,m),r);
   }
-  std::pair<Treap,Treap> split(Treap t, int p) {
+  std::pair<NP,NP> split(NP t, int p) {
     if (!t) return {nullptr,nullptr};
     propagate(t);
     int q=get_cnt(t->l);
     if (q<p) {
       auto s=split(t->r,p-q-1);
+      if (s.first) s.first->p=t;
+      if (s.second) s.second->p=nullptr;
       t->r=s.first;
       s.first=update(t);
       return s;
     } else {
       auto s=split(t->l,p);
+      if (s.second) s.second->p=t;
+      if (s.first) s.first->p=nullptr;
       t->l=s.second;
       s.second=update(t);
       return s;
     }
   }
-  std::tuple<Treap,Treap,Treap> split(Treap t, int l, int r) {
+  std::tuple<NP,NP,NP> split(NP t, int l, int r) {
     auto [t1,t2]=split(t,l);
     auto [t3,t4]=split(t2,r-l);
     return {t1,t3,t4};
   }
-  template<class G> int max_right_rec(Treap t, G g, S acc_l) requires (MONOID) {
+  template<class G> int max_right_rec(NP t, G g, S acc_l) requires (MONOID) {
     if (!t) return 0;
     propagate(t);
     S acc_l2=op(acc_l,get_acc(t->l));
@@ -121,7 +130,7 @@ private:
     if (!g(acc_l3)) return get_cnt(t->l);
     return get_cnt(t->l)+1+max_right_rec(t->r,g,acc_l3);
   }
-  template<class G> int min_left_rec(Treap t, G g, S acc_r) requires (MONOID) {
+  template<class G> int min_left_rec(NP t, G g, S acc_r) requires (MONOID) {
     if (!t) return 0;
     propagate(t);
     S acc_r2=op(get_acc(t->r),acc_r);
@@ -130,14 +139,14 @@ private:
     if (!g(acc_r3)) return get_cnt(t->l)+1;
     return min_left_rec(t->l,g,acc_r3);
   }
-  void slice_rec(Treap t, std::vector<S> &v) {
+  void slice_rec(NP t, std::vector<S> &v) {
     if (!t) return;
     propagate(t);
-    slice_rec(v,t->l);
+    slice_rec(t->l,v);
     v.push_back(t->val);
-    slice_rec(v,t->r);
+    slice_rec(t->r,v);
   }
-  void dump(Treap t, std::ostream &os, bool &spacing) {
+  void dump(NP t, std::ostream &os, bool &spacing) {
     if (!t) return;
     propagate(t);
     dump(t->l,os,spacing);
@@ -166,43 +175,44 @@ public:
   bool empty() {
     return !root;
   }
-  void insert(int p, S x) {
+  NP insert(int p, S x) {
     if (p<0) p+=size()+1;
     assert(0<=p && p<=size()+1);
     auto [t1,t2]=split(root,p);
-    Treap item=new Node(x);
+    NP item=new Node(x);
     root=merge(t1,item,t2);
+    return item;
   }
-  void insert(int p, const std::vector<S> &xs) {
+  void insert_many(int p, const std::vector<S> &xs) {
     if (p<0) p+=size()+1;
     assert(0<=p && p<=size()+1);
     auto [t1,t2]=split(root,p);
-    Treap items=nullptr;
+    NP items=nullptr;
     for (const S &x : xs) items=merge(items,new Node(x));
     root=merge(t1,items,t2);
   }
-  void insert(int p, const std::initializer_list<S> &xs) {
+  void insert_many(int p, const std::initializer_list<S> &xs) {
     if (p<0) p+=size()+1;
     assert(0<=p && p<=size()+1);
     auto [t1,t2]=split(root,p);
-    Treap items=nullptr;
+    NP items=nullptr;
     for (const S &x : xs) items=merge(items,new Node(x));
     root=merge(t1,items,t2);
   }
-  void push_back(S x) {
-    insert(-1,x);
+  NP push_back(S x) {
+    return insert(-1,x);
   }
-  template<class ...Args> void emplace_back(Args &&...args) {
-    insert(-1,S(args...));
+  template<class ...Args> NP emplace_back(Args &&...args) {
+    return insert(-1,S(args...));
   }
-  void push_front(S x) {
-    insert(0,x);
+  NP push_front(S x) {
+    return insert(0,x);
   }
-  template<class ...Args> void emplace_front(Args &&...args) {
-    insert(0,S(args...));
+  template<class ...Args> NP emplace_front(Args &&...args) {
+    return insert(0,S(args...));
   }
-  template<class ...Args> void emplace(int p, Args &&...args) {
-    insert(p,S(args...));
+  template<class ...Args> NP emplace(int p, Args &&...args) {
+    return insert(p,S(args...));
   }
   S pop(int p) {
     if (p<0) p+=size();
@@ -329,6 +339,16 @@ public:
       root=merge(t1,t3);
     } else {
       root=merge(t1,t2,t3);
+    }
+    return res;
+  }
+  int index(NP t) {
+    //TODO 反転時の処理
+    int res=get_cnt(t->l);
+    while (t) {
+      NP p=t->p;
+      if (p && p->r==t) res+=get_cnt(p->l)+1;
+      t=p;
     }
     return res;
   }
