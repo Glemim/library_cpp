@@ -26,15 +26,15 @@ struct ModAffine {
   static ModAffine from_multiply(T a) { return {rem(a),rem(T(0))}; }
 };
 
-template<class T, class Func> long long baby_step_giant_step(Func f, T x, T y, long long max, bool start_at_zero=false) {
+template<class T, class F> long long baby_step_giant_step(F f, T x, T y, long long max, bool start_at_zero=false) {
   assert(max>=0);
   if (start_at_zero && x==y) return 0;
   if (max==0) return -1;
   long long m=std::ceil(std::sqrt(max));
   while (m*m<max) ++m;
-  Func fm=f;
+  F fm=f;
   {
-    Func g=f;
+    F g=f;
     for (long long k=m-1;k;k>>=1) {
       if (k&1) fm=fm*g;
       g=g*g;

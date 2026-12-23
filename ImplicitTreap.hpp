@@ -6,10 +6,12 @@ private:
   static constexpr bool MONOID=(e!=nullptr);
   static constexpr bool LAZY=(id!=nullptr);
   static constexpr bool USE_ACCREV=(MONOID && !COMMUTATIVE);
+  using Priority=unsigned int;
+  using Key=int;
   struct Xorshift {
-    unsigned int x;
-    Xorshift() : x(static_cast<unsigned int>(std::chrono::system_clock::now().time_since_epoch().count())) {}
-    unsigned int operator()() {
+    Priority x;
+    Xorshift() : x(static_cast<Priority>(std::chrono::system_clock::now().time_since_epoch().count())) {}
+    Priority operator()() {
       x^=x<<13;
       x^=x>>17;
       x^=x<<5;
@@ -18,7 +20,7 @@ private:
   } static inline rng;
   struct Node {
     int cnt=1;
-    const unsigned int priority;
+    const Priority priority;
     Node *p=nullptr;
     Node *l=nullptr;
     Node *r=nullptr;
@@ -27,7 +29,8 @@ private:
     S accrev;
     F lazy;
     bool rev=false;
-    Node(S val) : priority(rng()), val(val), acc(val), accrev(val) {
+    Key key;
+    Node(S val, Key key) : priority(rng()), val(val), acc(val), accrev(val), key(key) {
       if constexpr (LAZY) lazy=id();
     }
     ~Node() {
@@ -35,9 +38,8 @@ private:
       delete r;
     }
   };
-public:
   using NP=Node *;
-private:
+  std::vector<NP> key_to_pointer={nullptr};
   NP root=nullptr;
   int get_cnt(NP t) noexcept {
     return t ? t->cnt : 0;
@@ -139,12 +141,13 @@ private:
     if (!g(acc_r3)) return get_cnt(t->l)+1;
     return min_left_rec(t->l,g,acc_r3);
   }
-  void slice_rec(NP t, std::vector<S> &v) {
+  void slice_rec(NP t, std::vector<S> &v, bool erase) {
     if (!t) return;
     propagate(t);
-    slice_rec(t->l,v);
+    slice_rec(t->l,v,erase);
     v.push_back(t->val);
-    slice_rec(t->r,v);
+    if (erase) key_to_pointer[t->key]=nullptr;
+    slice_rec(t->r,v,erase);
   }
   void dump(NP t, std::ostream &os, bool &spacing) {
     if (!t) return;
@@ -156,15 +159,15 @@ private:
   }
 public:
   ImplicitTreap() {}
-  ImplicitTreap(int n, S x=e()) {
+  ImplicitTreap(int n, S x=MONOID ? e() : S{}) {
     assert(n>=0);
-    insert(0,std::vector<S>(n,x));
+    insert_many(0,std::vector<S>(n,x));
   }
   ImplicitTreap(const std::vector<S> &v) {
-    insert(0,v);
+    insert_many(0,v);
   }
   ImplicitTreap(const std::initializer_list<S> &v) {
-    insert(0,v);
+    insert_many(0,v);
   }
   ~ImplicitTreap() {
     delete root;
@@ -175,20 +178,21 @@ public:
   bool empty() {
     return !root;
   }
-  NP insert(int p, S x) {
+  Key insert(int p, S x) {
     if (p<0) p+=size()+1;
     assert(0<=p && p<=size()+1);
     auto [t1,t2]=split(root,p);
-    NP item=new Node(x);
+    NP item=new Node(x,(Key)key_to_pointer.size());
+    key_to_pointer.push_back(item);
     root=merge(t1,item,t2);
-    return item;
+    return item->key;
   }
   void insert_many(int p, const std::vector<S> &xs) {
     if (p<0) p+=size()+1;
     assert(0<=p && p<=size()+1);
     auto [t1,t2]=split(root,p);
     NP items=nullptr;
-    for (const S &x : xs) items=merge(items,new Node(x));
+    for (const S &x : xs) items=merge(items,new Node(x,-1));
     root=merge(t1,items,t2);
   }
   void insert_many(int p, const std::initializer_list<S> &xs) {
@@ -196,22 +200,22 @@ public:
     assert(0<=p && p<=size()+1);
     auto [t1,t2]=split(root,p);
     NP items=nullptr;
-    for (const S &x : xs) items=merge(items,new Node(x));
+    for (const S &x : xs) items=merge(items,new Node(x,-1));
     root=merge(t1,items,t2);
   }
-  NP push_back(S x) {
+  Key push_back(S x) {
     return insert(-1,x);
   }
-  template<class ...Args> NP emplace_back(Args &&...args) {
+  template<class ...Args> Key emplace_back(Args &&...args) {
     return insert(-1,S(args...));
   }
-  NP push_front(S x) {
+  Key push_front(S x) {
     return insert(0,x);
   }
-  template<class ...Args> NP emplace_front(Args &&...args) {
+  template<class ...Args> Key emplace_front(Args &&...args) {
     return insert(0,S(args...));
   }
-  template<class ...Args> NP emplace(int p, Args &&...args) {
+  template<class ...Args> Key emplace(int p, Args &&...args) {
     return insert(p,S(args...));
   }
   S pop(int p) {
@@ -220,6 +224,7 @@ public:
     auto [t1,t2,t3]=split(root,p,p+1);
     root=merge(t1,t3);
     S res=t2->val;
+    key_to_pointer[t2->key]=nullptr;
     delete t2;
     return res;
   }
@@ -233,8 +238,11 @@ public:
     if (p<0) p+=size();
     assert(0<=p && p<size());
     auto [t1,t2,t3]=split(root,p,p+1);
+    int key=t2->key;
     delete t2;
-    root=merge(t1,new Node(x),t3);
+    NP item=new Node(x,key);
+    key_to_pointer[key]=item;
+    root=merge(t1,item,t3);
   }
   S get(int p) {
     if (p<0) p+=size();
@@ -333,7 +341,7 @@ public:
     auto [t1,t2,t3]=split(root,l,r);
     std::vector<S> res;
     res.reserve(r-l);
-    slice_rec(t2,res);
+    slice_rec(t2,res,erase);
     if (erase) {
       delete t2;
       root=merge(t1,t3);
@@ -342,15 +350,22 @@ public:
     }
     return res;
   }
-  int index(NP t) {
-    //TODO 反転時の処理
-    int res=get_cnt(t->l);
-    while (t) {
+  int index(Key key) {
+    if (key<0 || key>=(Key)key_to_pointer.size()) return -1;
+    NP t=key_to_pointer[key];
+    if (!t) return -1;
+    int l=get_cnt(t->l);
+    int r=get_cnt(t->r);
+    if (t->rev) std::swap(l,r);
+    while (true) {
       NP p=t->p;
-      if (p && p->r==t) res+=get_cnt(p->l)+1;
+      if (!p) break;
+      if (p->r==t) l+=get_cnt(p->l)+1;
+      else r+=get_cnt(p->r)+1;
+      if (p->rev) std::swap(l,r);
       t=p;
     }
-    return res;
+    return l;
   }
   friend std::ostream &operator<<(std::ostream &os, ImplicitTreap &v) {
     bool spacing=false;
